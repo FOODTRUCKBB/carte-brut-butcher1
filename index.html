@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Brut Butcher - Carte des événements</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; background: #151515; color: #fff; height: 100vh; display: flex; flex-direction: column; }
+  header { background: #1c1c1c; padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; border-bottom: 3px solid #e63946; z-index: 5; }
+  header h1 { font-size: 20px; letter-spacing: 1px; text-transform: uppercase; }
+  header label { font-size: 13px; color: #bbb; }
+  select, button { padding: 9px 14px; border-radius: 6px; border: none; font-size: 14px; }
+  select { background: #2a2a2a; color: #fff; }
+  button { background: #e63946; color: #fff; font-weight: 700; cursor: pointer; transition: transform .15s; }
+  button:hover { transform: scale(1.05); }
+  #status { font-size: 13px; color: #aaa; margin-left: auto; max-width: 420px; text-align: right; }
+  #map { flex: 1; }
+  #legend { position: absolute; left: 14px; bottom: 30px; background: rgba(20,20,20,.92); padding: 12px 14px; border-radius: 8px; font-size: 13px; z-index: 4; line-height: 1.8; }
+  .dot { display: inline-block; border-radius: 50%; vertical-align: middle; margin-right: 6px; border: 2px solid #fff; }
+  .resto { font-size: 26px; cursor: pointer; filter: drop-shadow(0 0 6px #000); }
+  .maplibregl-popup-content { background: #222; color: #fff; border-radius: 8px; padding: 12px 14px; max-width: 280px; }
+  .maplibregl-popup-content h3 { font-size: 15px; margin-bottom: 6px; color: #ffb703; }
+  .maplibregl-popup-content p { font-size: 13px; margin: 3px 0; color: #ddd; }
+  .maplibregl-popup-content a { color: #8ecae6; }
+  .maplibregl-popup-tip { border-top-color: #222 !important; border-bottom-color: #222 !important; }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; background: #444; margin-left: 4px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🍔 Brut Butcher - Événements</h1>
+  <label>Mois :
+    <select id="month"></select>
+  </label>
+  <label>Année :
+    <select id="year"></select>
+  </label>
+  <button id="search">🔍 Chercher événements</button>
+  <span id="status">Prêt. Choisis un mois puis clique sur « Chercher événements ».</span>
+</header>
+
+<div id="map"></div>
+
+<div id="legend">
+  <b>Importance (capacité)</b><br>
+  <span class="dot" style="width:10px;height:10px;background:#3a86ff"></span>Petit (< 1 000)<br>
+  <span class="dot" style="width:16px;height:16px;background:#ffb703"></span>Moyen (1 000 - 5 000)<br>
+  <span class="dot" style="width:22px;height:22px;background:#e63946"></span>Gros (> 5 000)
+</div>
+
+<script>
+/* =====================================================
+   CONFIGURATION : COLLE TES CLÉS API ICI
+   (laisse vide pour désactiver une source)
+   ===================================================== */
+const TICKETMASTER_KEY = "";
+const OPENAGENDA_KEY   = "";
+const DATATOURISME_KEY = "";
+
+const RADIUS_KM = 40;
+
+/* =====================================================
+   LES RESTAURANTS (coordonnées approximatives par commune)
+   ===================================================== */
+const RESTAURANTS = [
+  { name: "Carpentras", addr: "Chemin du moulin - 84200 Carpentras", lat: 44.0554, lon: 5.0478 },
+  { name: "Le Pontet", addr: "Avenue de St Tronquet - 84130 Le Pontet", lat: 43.9640, lon: 4.8580 },
+  { name: "Savigneux", addr: "97 rue de Lyon - 42600 Savigneux", lat: 45.6290, lon: 4.0620 },
+  { name: "Échirolles", addr: "Zone Commerciale Comboire - 38130 Échirolles", lat: 45.1430, lon: 5.7160 },
+  { name: "Saint-Égrève", addr: "Zone Commerciale Carrefour - 38120 Saint-Égrève", lat: 45.2330, lon: 5.6830 },
+  { name: "Seynod", addr: "Centre commercial Val Semnoz - 74600 Seynod", lat: 45.8890, lon: 6.0970 },
+  { name: "Annemasse", addr: "Rue de la Résistance - 74100 Annemasse", lat: 46.1930, lon: 6.2370 },
+  { name: "Neyrpic", addr: "Centre commercial Neyrpic - 38400 Saint-Martin-d'Hères", lat: 45.1850, lon: 5.7620 },
+  { name: "Aubière", addr: "98 Avenue Ernest Cristal - 63170 Aubière", lat: 45.7460, lon: 3.1130 },
+  { name: "Poitiers", addr: "2 Avenue de Lafayette - 86000 Poitiers", lat: 46.5810, lon: 0.3400 },
+  { name: "Chauray", addr: "Rue du Puits de la ville - 79180 Chauray", lat: 46.3560, lon: -0.3920 },
+  { name: "Malemort", addr: "19 Rue Pasteur - 19360 Malemort-sur-Corrèze", lat: 45.1700, lon: 1.5740 },
+  { name: "Andrézieux-Bouthéon", addr: "ZA Saint-Exupéry - 42160 Andrézieux-Bouthéon", lat: 45.5300, lon: 4.2630 },
+  { name: "Saint-Chamond", addr: "5 route du 17 octobre 1961 - 42400 Saint-Chamond", lat: 45.4770, lon: 4.5160 },
+  { name: "Lyon Part-Dieu", addr: "127 rue Moncey - 69003 Lyon", lat: 45.7580, lon: 4.8540 },
+  { name: "Salaise-sur-Sanne", addr: "1 route du ventrebant - 38150 Salaise-sur-Sanne", lat: 45.3590, lon: 4.8100 },
+  { name: "Mions", addr: "148 route d'Heyrieux - 69780 Mions", lat: 45.6660, lon: 4.9500 },
+  { name: "Décines-Charpieu", addr: "2 Avenue Simone Veil - 69150 Décines-Charpieu", lat: 45.7690, lon: 4.9610 }
+];
+
+/* =====================================================
+   OUTILS
+   ===================================================== */
+const MONTHS = ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
+
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function sizeFor(cap)  { return Math.max(9, Math.min(48, 8 + Math.sqrt(cap) / 3.2)); }
+function colorFor(cap) { return cap < 1000 ? "#3a86ff" : cap < 5000 ? "#ffb703" : "#e63946"; }
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&","<":"<",">":">",'"':""","'":"'" }[c]));
+}
+
+/* Estimation de capacité quand la salle ne la donne pas */
+function estimateCap(category, name) {
+  const n = (name || "").toLowerCase();
+  if (/festival|foire|salon|marché de noël|marche de noel|feria|fête|fete/.test(n)) return 4000;
+  const c = (category || "").toLowerCase();
+  if (/sport|match|football|rugby/.test(c)) return 8000;
+  if (/music|concert|musique/.test(c)) return 2500;
+  if (/theat|spectacle|arts|humour|danse/.test(c)) return 900;
+  if (/marché|marche|brocante|expo/.test(c)) return 1500;
+  return 400;
+}
+
+/* =====================================================
+   CARTE 3D
+   ===================================================== */
+const map = new maplibregl.Map({
+  container: "map",
+  style: {
+    version: 8,
+    sources: {
+      osm: { type: "raster", tileSize: 256, attribution: "© OpenStreetMap",
+             tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"] },
+      terrain: { type: "raster-dem", encoding: "terrarium", tileSize: 256, maxzoom: 14,
+                 tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"] }
+    },
+    layers: [{ id: "osm", type: "raster", source: "osm" }],
+    terrain: { source: "terrain", exaggeration: 1.4 }
+  },
+  center: [4.9, 45.4],
+  zoom: 7.2,
+  pitch: 55,
+  bearing: -10,
+  maxPitch: 80
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+
+/* Cercles de 40 km autour des restaurants */
+function circleGeoJSON(lat, lon, km) {
+  const pts = [], steps = 64;
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * 2 * Math.PI;
+    const dLat = (km / 6371) * Math.cos(a) * 180 / Math.PI;
+    const dLon = (km / 6371) * Math.sin(a) * 180 / Math.PI / Math.cos(lat * Math.PI / 180);
+    pts.push([lon + dLon, lat + dLat]);
+  }
+  return { type: "Feature", geometry: { type: "Polygon", coordinates: [pts] } };
+}
+
+map.on("load", () => {
+  map.addSource("rings", {
+    type: "geojson",
+    data: { type: "FeatureCollection", features: RESTAURANTS.map(r => circleGeoJSON(r.lat, r.lon, RADIUS_KM)) }
+  });
+  map.addLayer({ id: "rings-fill", type: "fill", source: "rings", paint: { "fill-color": "#e63946", "fill-opacity": 0.07 } });
+  map.addLayer({ id: "rings-line", type: "line", source: "rings", paint: { "line-color": "#e63946", "line-width": 1, "line-opacity": 0.5 } });
+});
+
+/* Marqueurs restaurants */
+RESTAURANTS.forEach(r => {
+  const el = document.createElement("div");
+  el.className = "resto";
+  el.textContent = "🍔";
+  new maplibregl.Marker({ element: el })
+    .setLngLat([r.lon, r.lat])
+    .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(`<h3>Brut Butcher ${escapeHtml(r.name)}</h3><p>${escapeHtml(r.addr)}</p>`))
+    .addTo(map);
+});
+
+/* =====================================================
+   MENUS MOIS / ANNÉE
+   ===================================================== */
+const monthSel = document.getElementById("month");
+const yearSel  = document.getElementById("year");
+const now = new Date();
+MONTHS.forEach((m, i) => {
+  const o = document.createElement("option");
+  o.value = i; o.textContent = m;
+  if (i === now.getMonth()) o.selected = true;
+  monthSel.appendChild(o);
+});
+[now.getFullYear(), now.getFullYear() + 1].forEach(y => {
+  const o = document.createElement("option");
+  o.value = y; o.textContent = y;
+  yearSel.appendChild(o);
+});
+
+/* =====================================================
+   SOURCES D'ÉVÉNEMENTS
+   Chaque fonction renvoie un tableau d'objets :
+   { name, venue, date, lat, lon, cap, url, source }
+   ===================================================== */
+
+/* ---------- 1) TICKETMASTER ---------- */
+async function fetchTicketmaster(r, start, end) {
+  if (!TICKETMASTER_KEY) return [];
+  const url = "https://app.ticketmaster.com/discovery/v2/events.json?" + new URLSearchParams({
+    apikey: TICKETMASTER_KEY,
+    latlong: `${r.lat},${r.lon}`,
+    radius: RADIUS_KM, unit: "km",
+    startDateTime: start.toISOString().split(".")[0] + "Z",
+    endDateTime: end.toISOString().split(".")[0] + "Z",
+    size: 100, sort: "date,asc"
+  });
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("Ticketmaster HTTP " + res.status);
+  const data = await res.json();
+  const list = data._embedded?.events || [];
+  return list.map(ev => {
+    const v = ev._embedded?.venues?.[0];
+    const lat = parseFloat(v?.location?.latitude), lon = parseFloat(v?.location?.longitude);
+    if (isNaN(lat) || isNaN(lon)) return null;
+    const category = ev.classifications?.[0]?.segment?.name || "";
+    const cap = estimateCap(category, ev.name);
+    return {
+      name: ev.name,
+      venue: v?.name || "Lieu inconnu",
+      date: ev.dates?.start?.localDate || "",
+      lat, lon, cap,
+      url: ev.url,
+      source: "Ticketmaster"
+    };
+  }).filter(Boolean);
+}
+
+/* ---------- 2) OPENAGENDA ---------- */
+async function fetchOpenAgenda(r, start, end) {
+  if (!OPENAGENDA_KEY) return [];
+  const iso = d => d.toISOString().split("T")[0];
+  // On filtre côté serveur par date et par distance
+  const where = `timings >= "${iso(start)}" and timings <= "${iso(end)}"`;
+  const url = "https://api.openagenda.com/v2/events?" + new URLSearchParams({
+    key: OPENAGENDA_KEY,
+    "relative[]": "current",
+    "geo[northEast][lat]": r.lat + RADIUS_KM / 111,
+    "geo[northEast][lng]": r.lon + RADIUS_KM / (111 * Math.cos(r.lat * Math.PI / 180)),
+    "geo[southWest][lat]": r.lat - RADIUS_KM / 111,
+    "geo[southWest][lng]": r.lon - RADIUS_KM / (111 * Math.cos(r.lat * Math.PI / 180)),
+    "timings[gte]": iso(start),
+    "timings[lte]": iso(end),
+    size: 100
+  });
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("OpenAgenda HTTP " + res.status);
+  const data = await res.json();
+  return (data.events || []).map(ev => {
+    const lat = parseFloat(ev.location?.latitude), lon = parseFloat(ev.location?.longitude);
+    if (isNaN(lat) || isNaN(lon)) return null;
+    const title = ev.title?.fr || ev.title?.en || Object.values(ev.title || {})[0] || "Événement";
+    const cap = ev.attendanceMode || ev.location?.capacity
+      ? (parseInt(ev.location?.capacity) || estimateCap("", title))
+      : estimateCap("", title);
+    return {
+      name: title,
+      venue: ev.location?.name || "",
+      date: (ev.firstTiming?.begin || "").split("T")[0],
+      lat, lon, cap,
+      url: ev.canonicalUrl || "",
+      source: "OpenAgenda"
+    };
+  }).filter(Boolean);
+}
+
+/* ---------- 3) DATATOURISME (GraphQL) ---------- */
+async function fetchDatatourisme(r, start, end) {
+  if (!DATATOURISME_KEY) return [];
+  const iso = d => d.toISOString().split("T")[0];
+  const query = `{
+    poi(
+      size: 100,
+      filters: [{
+        isLocatedAt: { schema_geo: { _geo_distance: { lat: ${r.lat}, lon: ${r.lon}, distance: "${RADIUS_KM}km" } } },
+        takesPlaceAt: { startDate: { _gte: "${iso(start)}" }, endDate: { _lte: "${iso(end)}" } }
+      }]
+    ) {
+      results {
+        _uri
+        rdfs_label
+        rdf_type
+        isLocatedAt { schema_geo { schema_latitude schema_longitude } schema_address { schema_addressLocality } }
+        takesPlaceAt { startDate }
+      }
+    }
+  }`;
+  const res = await fetch("https://api.datatourisme.fr/graphql", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": DATATOURISME_KEY },
+    body: JSON.stringify({ query })
+  });
+  if (!res.ok) throw new Error("DATAtourisme HTTP " + res.status);
+  const data = await res.json();
+  const results = data?.data?.poi?.results || [];
+  return results.map(p => {
+    const loc = p.isLocatedAt?.[0];
+    const lat = parseFloat(loc?.schema_geo?.schema_latitude?.[0] ?? loc?.schema_geo?.schema_latitude);
+    const lon = parseFloat(loc?.schema_geo?.schema_longitude?.[0] ?? loc?.schema_geo?.schema_longitude);
+    if (isNaN(lat) || isNaN(lon)) return null;
+    const name = p.rdfs_label?.fr?.[0] || p.rdfs_label?.[0] || "Événement";
+    const types = Array.isArray(p.rdf_type) ? p.rdf_type.join(" ") : (p.rdf_type || "");
+    return {
+      name,
+      venue: loc?.schema_address?.[0]?.schema_addressLocality?.[0] || "",
+      date: (p.takesPlaceAt?.[0]?.startDate?.[0] || p.takesPlaceAt?.[0]?.startDate || "").toString().split("T")[0],
+      lat, lon,
+      cap: estimateCap(types, name),
+      url: "",
+      source: "DATAtourisme"
+    };
+  }).filter(Boolean);
+}
+
+/* ---------- DÉMO (si aucune clé n'est renseignée) ---------- */
+function demoEvents(month, year) {
+  const d = day => `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return [
+    { name: "Match ASSE - Ligue 2", venue: "Stade Geoffroy-Guichard", date: d(8), lat: 45.4607, lon: 4.3902, cap: 41000, url: "", source: "Démo" },
+    { name: "Concert au Zénith de Saint-Étienne", venue: "Zénith", date: d(14), lat: 45.4570, lon: 4.3890, cap: 7000, url: "", source: "Démo" },
+    { name: "OL - Match de championnat", venue: "Groupama Stadium", date: d(10), lat: 45.7653, lon: 4.9822, cap: 59000, url: "", source: "Démo" },
+    { name: "Fête des Lumières", venue: "Centre-ville Lyon", date: d(8), lat: 45.7640, lon: 4.8357, cap: 90000, url: "", source: "Démo" },
+    { name: "Concert à la Halle Tony Garnier", venue: "Halle Tony Garnier", date: d(18), lat: 45.7300, lon: 4.8230, cap: 17000, url: "", source: "Démo" },
+    { name: "Marché de Noël de Carpentras", venue: "Centre-ville", date: d(12), lat: 44.0554, lon: 5.0478, cap: 3000, url: "", source: "Démo" },
+    { name: "Spectacle Le Summum", venue: "Le Summum Grenoble", date: d(20), lat: 45.1590, lon: 5.7360, cap: 12000, url: "", source: "Démo" },
+    { name: "Match Stade Poitevin", venue: "Stade Rebeilleau", date: d(6), lat: 46.5760, lon: 0.3550, cap: 3000, url: "", source: "Démo" },
+    { name: "Concert Auditorium", venue: "Annecy Bonlieu", date: d(15), lat: 45.9000, lon: 6.1280, cap: 900, url: "", source: "Démo" },
+    { name: "Match ASM Clermont - Top 14", venue: "Stade Marcel-Michelin", date: d(22), lat: 45.7915, lon: 3.1060, cap: 19000, url: "", source: "Démo" },
+    { name: "Théâtre municipal", venue: "Poitiers", date: d(11), lat: 46.5830, lon: 0.3380, cap: 600, url: "", source: "Démo" },
+    { name: "Marché de Noël d'Avignon", venue: "Place de l'Horloge", date: d(5), lat: 43.9490, lon: 4.8060, cap: 6000, url: "", source: "Démo" }
+  ];
+}
+
+/* =====================================================
+   RECHERCHE
+   ===================================================== */
+let eventMarkers = [];
+
+async function search() {
+  const status = document.getElementById("status");
+  const month = parseInt(monthSel.value), year = parseInt(yearSel.value);
+  const start = new Date(year, month, 1, 0, 0, 0);
+  const end   = new Date(year, month + 1, 0, 23, 59, 59);
+
+  eventMarkers.forEach(m => m.remove());
+  eventMarkers = [];
+  status.textContent = "⏳ Recherche en cours...";
+
+  const hasKey = TICKETMASTER_KEY || OPENAGENDA_KEY || DATATOURISME_KEY;
+  let all = [];
+  const errors = [];
+
+  if (hasKey) {
+    // une requête par restaurant et par source, en parallèle
+    const jobs = [];
+    RESTAURANTS.forEach(r => {
+      jobs.push(fetchTicketmaster(r, start, end).catch(e => { errors.push(e.message); return []; }));
+      jobs.push(fetchOpenAgenda(r, start, end).catch(e => { errors.push(e.message); return []; }));
+      jobs.push(fetchDatatourisme(r, start, end).catch(e => { errors.push(e.message); return []; }));
+    });
+    const results = await Promise.all(jobs);
+    all = results.flat();
+  } else {
+    all = demoEvents(month, year);
+  }
+
+  // Dédoublonnage (même nom + même date + même lieu approximatif)
+  const seen = new Set();
+  const unique = [];
+  all.forEach(e => {
+    const key = `${e.name.toLowerCase().trim()}|${e.date}|${e.lat.toFixed(2)}|${e.lon.toFixed(2)}`;
+    if (!seen.has(key)) { seen.add(key); unique.push(e); }
+  });
+
+  // Garde seulement ceux à moins de 40 km d'un restaurant, tri : gros d'abord
+  const kept = [];
+  unique.forEach(e => {
+    let best = null, bestDist = Infinity;
+    RESTAURANTS.forEach(r => {
+      const d = haversine(r.lat, r.lon, e.lat, e.lon);
+      if (d < bestDist) { bestDist = d; best = r; }
+    });
+    if (bestDist <= RADIUS_KM) kept.push({ e, restaurant: best, dist: bestDist });
+  });
+  kept.sort((a, b) => b.e.cap - a.e.cap);
+
+  kept.forEach(({ e, restaurant, dist }, idx) => {
+    const size = sizeFor(e.cap);
+    const el = document.createElement("div");
+    el.style.cssText =
+      `width:${size * 2}px;height:${size * 2}px;border-radius:50%;` +
+      `background:${colorFor(e.cap)};opacity:.85;border:2px solid #fff;cursor:pointer;` +
+      `box-shadow:0 0 14px ${colorFor(e.cap)};transform:scale(0);` +
+      `transition:transform .6s cubic-bezier(.34,1.56,.64,1);`;
+
+    const popupHtml =
+      `<h3>${escapeHtml(e.name)}</h3>` +
+      `<p>🏟️ ${escapeHtml(e.venue)}</p>` +
+      `<p>📅 ${escapeHtml(e.date)}</p>` +
+      `<p>👥 Capacité estimée : ~${e.cap.toLocaleString("fr-FR")}</p>` +
+      `<p>📏 ${dist.toFixed(1)} km de Brut Butcher ${escapeHtml(restaurant.name)}</p>` +
+      `<p><span class="badge">${escapeHtml(e.source)}</span></p>` +
+      (e.url ? `<p><a href="${encodeURI(e.url)}" target="_blank" rel="noopener">Voir l'événement</a></p>` : "");
+
+    const marker = new maplibregl.Marker({ element: el })
+      .setLngLat([e.lon, e.lat])
+      .setPopup(new maplibregl.Popup({ offset: size + 4 }).setHTML(popupHtml))
+      .addTo(map);
+    eventMarkers.push(marker);
+
+    setTimeout(() => { el.style.transform = "scale(1)"; }, Math.min(40 * idx, 2500));
+  });
+
+  let msg = `${kept.length} événement(s) en ${MONTHS[month]} ${year}`;
+  if (!hasKey) msg += " - MODE DÉMO (ajoute tes clés API)";
+  if (errors.length) msg += ` - ⚠️ ${errors.length} erreur(s) API (voir console F12)`;
+  status.textContent = msg;
+  if (errors.length) console.warn("Erreurs API :", [...new Set(errors)]);
+}
+
+document.getElementById("search").addEventListener("click", search);
+</script>
+</body>
+</html>
