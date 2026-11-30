@@ -4,8 +4,14 @@
 <meta charset="UTF-8">
 <title>Brut Butcher - Carte des événements</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+  if (typeof maplibregl === "undefined") {
+    document.write('<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">');
+    document.write('<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"><\/script>');
+  }
+</script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Segoe UI', Arial, sans-serif; background: #151515; color: #fff; height: 100vh; display: flex; flex-direction: column; }
@@ -13,11 +19,12 @@
   header h1 { font-size: 17px; letter-spacing: 1px; text-transform: uppercase; white-space: nowrap; }
   header label { font-size: 13px; color: #bbb; display: flex; align-items: center; gap: 6px; }
   select, button { padding: 9px 14px; border-radius: 6px; border: none; font-size: 14px; }
-  select { background: #2a2a2a; color: #fff; cursor: pointer; border: 1px solid #444; }
+  select { background: #2a2a2a; color: #fff; cursor: pointer; border: 1px solid #444; min-width: 110px; }
   button { background: #e63946; color: #fff; font-weight: 700; cursor: pointer; transition: transform .15s; }
   button:hover { transform: scale(1.05); }
   #status { font-size: 13px; color: #aaa; flex: 1 1 260px; text-align: right; }
-  #map { flex: 1; min-height: 300px; }
+  #map { flex: 1; min-height: 300px; position: relative; }
+  #mapError { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; text-align: center; padding: 30px; background: #151515; color: #ffb703; font-size: 16px; line-height: 1.6; z-index: 10; }
   #legend { position: absolute; left: 14px; bottom: 30px; background: rgba(20,20,20,.92); padding: 12px 14px; border-radius: 8px; font-size: 13px; z-index: 4; line-height: 1.8; }
   .dot { display: inline-block; border-radius: 50%; vertical-align: middle; margin-right: 6px; border: 2px solid #fff; }
   .resto { font-size: 26px; cursor: pointer; filter: drop-shadow(0 0 6px #000); }
@@ -43,7 +50,9 @@
   <span id="status">Prêt. Choisis un mois puis clique sur « Chercher événements ».</span>
 </header>
 
-<div id="map"></div>
+<div id="map">
+  <div id="mapError"></div>
+</div>
 
 <div id="legend">
   <b>Importance (capacité)</b><br>
@@ -55,7 +64,7 @@
 <script>
 /* =====================================================
    CONFIGURATION : CLÉS API
-   (laisse vide "" pour désactiver une source)
+   (laisse "" pour désactiver une source)
    ===================================================== */
 const TICKETMASTER_KEY = "";
 const OPENAGENDA_KEY   = "oa_pk_fhIHSHNSAhzqzuBmYMsJxywXcEzfaqBOZMRSReHudDBhVoFCzIdOktfoXbUKmXiN";
@@ -64,7 +73,31 @@ const DATATOURISME_KEY = "";
 const RADIUS_KM = 40;
 
 /* =====================================================
-   LES RESTAURANTS (coordonnées approximatives par commune)
+   1) MENUS MOIS / ANNÉE (remplis en premier !)
+   ===================================================== */
+const MONTHS = ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
+const monthSel = document.getElementById("month");
+const yearSel  = document.getElementById("year");
+const now = new Date();
+
+MONTHS.forEach((m, i) => {
+  const o = document.createElement("option");
+  o.value = i;
+  o.textContent = m;
+  if (i === now.getMonth()) o.selected = true;
+  monthSel.appendChild(o);
+});
+
+[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2].forEach(y => {
+  const o = document.createElement("option");
+  o.value = y;
+  o.textContent = y;
+  if (y === now.getFullYear()) o.selected = true;
+  yearSel.appendChild(o);
+});
+
+/* =====================================================
+   2) LES RESTAURANTS
    ===================================================== */
 const RESTAURANTS = [
   { name: "Carpentras", addr: "Chemin du moulin - 84200 Carpentras", lat: 44.0554, lon: 5.0478 },
@@ -88,14 +121,12 @@ const RESTAURANTS = [
 ];
 
 /* =====================================================
-   OUTILS
+   3) OUTILS
    ===================================================== */
-const MONTHS = ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
-
 function haversine(lat1, lon1, lat2, lon2) {
   const R = 6371, toRad = d => d * Math.PI / 180;
   const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
-  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
@@ -108,7 +139,6 @@ function escapeHtml(s) {
   }[c]));
 }
 
-/* Estimation de capacité quand la salle ne la donne pas */
 function estimateCap(category, name) {
   const n = (name || "").toLowerCase();
   if (/festival|foire|salon|marché de noël|marche de noel|feria|fête|fete/.test(n)) return 4000;
@@ -121,30 +151,16 @@ function estimateCap(category, name) {
 }
 
 /* =====================================================
-   CARTE 3D
+   4) CARTE 3D (protégée : ne bloque plus les menus)
    ===================================================== */
-const map = new maplibregl.Map({
-  container: "map",
-  style: {
-    version: 8,
-    sources: {
-      osm: { type: "raster", tileSize: 256, attribution: "© OpenStreetMap",
-             tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"] },
-      terrain: { type: "raster-dem", encoding: "terrarium", tileSize: 256, maxzoom: 14,
-                 tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"] }
-    },
-    layers: [{ id: "osm", type: "raster", source: "osm" }],
-    terrain: { source: "terrain", exaggeration: 1.4 }
-  },
-  center: [4.9, 45.4],
-  zoom: 7.2,
-  pitch: 55,
-  bearing: -10,
-  maxPitch: 80
-});
-map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+let map = null;
 
-/* Cercles de 40 km autour des restaurants */
+function showMapError(msg) {
+  const el = document.getElementById("mapError");
+  el.style.display = "flex";
+  el.innerHTML = "<div>🥩 " + msg + "</div>";
+}
+
 function circleGeoJSON(lat, lon, km) {
   const pts = [], steps = 64;
   for (let i = 0; i <= steps; i++) {
@@ -156,55 +172,73 @@ function circleGeoJSON(lat, lon, km) {
   return { type: "Feature", geometry: { type: "Polygon", coordinates: [pts] } };
 }
 
-map.on("load", () => {
-  map.addSource("rings", {
-    type: "geojson",
-    data: { type: "FeatureCollection", features: RESTAURANTS.map(r => circleGeoJSON(r.lat, r.lon, RADIUS_KM)) }
+try {
+  if (typeof maplibregl === "undefined") {
+    throw new Error("La bibliothèque de carte n'a pas pu se charger.");
+  }
+
+  map = new maplibregl.Map({
+    container: "map",
+    style: {
+      version: 8,
+      sources: {
+        osm: {
+          type: "raster", tileSize: 256, attribution: "© OpenStreetMap",
+          tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"]
+        },
+        terrain: {
+          type: "raster-dem", encoding: "terrarium", tileSize: 256, maxzoom: 14,
+          tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"]
+        }
+      },
+      layers: [{ id: "osm", type: "raster", source: "osm" }],
+      terrain: { source: "terrain", exaggeration: 1.4 }
+    },
+    center: [4.9, 45.4],
+    zoom: 7.2,
+    pitch: 55,
+    bearing: -10,
+    maxPitch: 80
   });
-  map.addLayer({ id: "rings-fill", type: "fill", source: "rings", paint: { "fill-color": "#e63946", "fill-opacity": 0.07 } });
-  map.addLayer({ id: "rings-line", type: "line", source: "rings", paint: { "line-color": "#e63946", "line-width": 1, "line-opacity": 0.5 } });
-});
 
-/* Marqueurs restaurants (viande) */
-RESTAURANTS.forEach(r => {
-  const el = document.createElement("div");
-  el.className = "resto";
-  el.textContent = "🥩";
-  new maplibregl.Marker({ element: el })
-    .setLngLat([r.lon, r.lat])
-    .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(
-      `<h3>Brut Butcher ${escapeHtml(r.name)}</h3><p>${escapeHtml(r.addr)}</p>`))
-    .addTo(map);
-});
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
 
-/* =====================================================
-   MENUS MOIS / ANNÉE
-   ===================================================== */
-const monthSel = document.getElementById("month");
-const yearSel  = document.getElementById("year");
-const now = new Date();
+  map.on("load", () => {
+    map.addSource("rings", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: RESTAURANTS.map(r => circleGeoJSON(r.lat, r.lon, RADIUS_KM)) }
+    });
+    map.addLayer({ id: "rings-fill", type: "fill", source: "rings", paint: { "fill-color": "#e63946", "fill-opacity": 0.07 } });
+    map.addLayer({ id: "rings-line", type: "line", source: "rings", paint: { "line-color": "#e63946", "line-width": 1, "line-opacity": 0.5 } });
+  });
 
-MONTHS.forEach((m, i) => {
-  const o = document.createElement("option");
-  o.value = i; o.textContent = m;
-  if (i === now.getMonth()) o.selected = true;
-  monthSel.appendChild(o);
-});
+  map.on("error", e => console.warn("Erreur carte :", e && e.error ? e.error.message : e));
 
-[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2].forEach(y => {
-  const o = document.createElement("option");
-  o.value = y; o.textContent = y;
-  if (y === now.getFullYear()) o.selected = true;
-  yearSel.appendChild(o);
-});
+  RESTAURANTS.forEach(r => {
+    const el = document.createElement("div");
+    el.className = "resto";
+    el.textContent = "🥩";
+    new maplibregl.Marker({ element: el })
+      .setLngLat([r.lon, r.lat])
+      .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(
+        `<h3>Brut Butcher ${escapeHtml(r.name)}</h3><p>${escapeHtml(r.addr)}</p>`
+      ))
+      .addTo(map);
+  });
+} catch (err) {
+  console.error(err);
+  showMapError(
+    "Impossible d'afficher la carte 3D.<br>" +
+    "<small>" + escapeHtml(err.message) + "<br>" +
+    "Désactive ton bloqueur de pub / antivirus pour ce site, ou essaie un autre navigateur (Chrome, Edge).</small>"
+  );
+}
 
 /* =====================================================
-   SOURCES D'ÉVÉNEMENTS
-   Chaque fonction renvoie un tableau d'objets :
-   { name, venue, date, lat, lon, cap, url, source }
+   5) SOURCES D'ÉVÉNEMENTS
    ===================================================== */
 
-/* ---------- 1) TICKETMASTER ---------- */
+/* ---------- Ticketmaster ---------- */
 async function fetchTicketmaster(r, start, end) {
   if (!TICKETMASTER_KEY) return [];
   const url = "https://app.ticketmaster.com/discovery/v2/events.json?" + new URLSearchParams({
@@ -224,19 +258,19 @@ async function fetchTicketmaster(r, start, end) {
     const lat = parseFloat(v?.location?.latitude), lon = parseFloat(v?.location?.longitude);
     if (isNaN(lat) || isNaN(lon)) return null;
     const category = ev.classifications?.[0]?.segment?.name || "";
-    const cap = estimateCap(category, ev.name);
     return {
       name: ev.name,
       venue: v?.name || "Lieu inconnu",
       date: ev.dates?.start?.localDate || "",
-      lat, lon, cap,
+      lat, lon,
+      cap: estimateCap(category, ev.name),
       url: ev.url,
       source: "Ticketmaster"
     };
   }).filter(Boolean);
 }
 
-/* ---------- 2) OPENAGENDA ---------- */
+/* ---------- OpenAgenda ---------- */
 async function fetchOpenAgenda(r, start, end) {
   if (!OPENAGENDA_KEY) return [];
   const iso = d => d.toISOString().split("T")[0];
@@ -271,7 +305,7 @@ async function fetchOpenAgenda(r, start, end) {
   }).filter(Boolean);
 }
 
-/* ---------- 3) DATATOURISME (GraphQL) ---------- */
+/* ---------- DATAtourisme ---------- */
 async function fetchDatatourisme(r, start, end) {
   if (!DATATOURISME_KEY) return [];
   const iso = d => d.toISOString().split("T")[0];
@@ -319,7 +353,7 @@ async function fetchDatatourisme(r, start, end) {
   }).filter(Boolean);
 }
 
-/* ---------- DÉMO (si aucune clé n'est renseignée) ---------- */
+/* ---------- DÉMO (si aucune clé) ---------- */
 function demoEvents(month, year) {
   const d = day => `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   return [
@@ -339,12 +373,18 @@ function demoEvents(month, year) {
 }
 
 /* =====================================================
-   RECHERCHE
+   6) RECHERCHE
    ===================================================== */
 let eventMarkers = [];
 
 async function search() {
   const status = document.getElementById("status");
+
+  if (!map) {
+    status.textContent = "⚠️ La carte n'est pas chargée, impossible d'afficher les événements.";
+    return;
+  }
+
   const month = parseInt(monthSel.value), year = parseInt(yearSel.value);
   const start = new Date(year, month, 1, 0, 0, 0);
   const end   = new Date(year, month + 1, 0, 23, 59, 59);
@@ -370,7 +410,7 @@ async function search() {
     all = demoEvents(month, year);
   }
 
-  // Dédoublonnage (même nom + même date + même lieu approximatif)
+  // Dédoublonnage
   const seen = new Set();
   const unique = [];
   all.forEach(e => {
@@ -378,7 +418,7 @@ async function search() {
     if (!seen.has(key)) { seen.add(key); unique.push(e); }
   });
 
-  // Garde seulement ceux à moins de 40 km d'un restaurant, gros d'abord
+  // Garde ceux à moins de 40 km d'un restaurant
   const kept = [];
   unique.forEach(e => {
     let best = null, bestDist = Infinity;
