@@ -9,15 +9,15 @@
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Segoe UI', Arial, sans-serif; background: #151515; color: #fff; height: 100vh; display: flex; flex-direction: column; }
-  header { background: #1c1c1c; padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; border-bottom: 3px solid #e63946; z-index: 5; }
-  header h1 { font-size: 20px; letter-spacing: 1px; text-transform: uppercase; }
-  header label { font-size: 13px; color: #bbb; }
+  header { background: #1c1c1c; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; border-bottom: 3px solid #e63946; z-index: 5; }
+  header h1 { font-size: 17px; letter-spacing: 1px; text-transform: uppercase; white-space: nowrap; }
+  header label { font-size: 13px; color: #bbb; display: flex; align-items: center; gap: 6px; }
   select, button { padding: 9px 14px; border-radius: 6px; border: none; font-size: 14px; }
-  select { background: #2a2a2a; color: #fff; }
+  select { background: #2a2a2a; color: #fff; cursor: pointer; border: 1px solid #444; }
   button { background: #e63946; color: #fff; font-weight: 700; cursor: pointer; transition: transform .15s; }
   button:hover { transform: scale(1.05); }
-  #status { font-size: 13px; color: #aaa; margin-left: auto; max-width: 420px; text-align: right; }
-  #map { flex: 1; }
+  #status { font-size: 13px; color: #aaa; flex: 1 1 260px; text-align: right; }
+  #map { flex: 1; min-height: 300px; }
   #legend { position: absolute; left: 14px; bottom: 30px; background: rgba(20,20,20,.92); padding: 12px 14px; border-radius: 8px; font-size: 13px; z-index: 4; line-height: 1.8; }
   .dot { display: inline-block; border-radius: 50%; vertical-align: middle; margin-right: 6px; border: 2px solid #fff; }
   .resto { font-size: 26px; cursor: pointer; filter: drop-shadow(0 0 6px #000); }
@@ -32,7 +32,7 @@
 <body>
 
 <header>
-  <h1>🍔 Brut Butcher - Événements</h1>
+  <h1>🥩 Brut Butcher - Événements</h1>
   <label>Mois :
     <select id="month"></select>
   </label>
@@ -54,11 +54,11 @@
 
 <script>
 /* =====================================================
-   CONFIGURATION : COLLE TES CLÉS API ICI
-   (laisse vide pour désactiver une source)
+   CONFIGURATION : CLÉS API
+   (laisse vide "" pour désactiver une source)
    ===================================================== */
 const TICKETMASTER_KEY = "";
-const OPENAGENDA_KEY   = "";
+const OPENAGENDA_KEY   = "oa_pk_fhIHSHNSAhzqzuBmYMsJxywXcEzfaqBOZMRSReHudDBhVoFCzIdOktfoXbUKmXiN";
 const DATATOURISME_KEY = "";
 
 const RADIUS_KM = 40;
@@ -103,7 +103,9 @@ function sizeFor(cap)  { return Math.max(9, Math.min(48, 8 + Math.sqrt(cap) / 3.
 function colorFor(cap) { return cap < 1000 ? "#3a86ff" : cap < 5000 ? "#ffb703" : "#e63946"; }
 
 function escapeHtml(s) {
-  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&","<":"<",">":">",'"':""","'":"'" }[c]));
+  return String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&", "<": "<", ">": ">", '"': """, "'": "'"
+  }[c]));
 }
 
 /* Estimation de capacité quand la salle ne la donne pas */
@@ -163,14 +165,15 @@ map.on("load", () => {
   map.addLayer({ id: "rings-line", type: "line", source: "rings", paint: { "line-color": "#e63946", "line-width": 1, "line-opacity": 0.5 } });
 });
 
-/* Marqueurs restaurants */
+/* Marqueurs restaurants (viande) */
 RESTAURANTS.forEach(r => {
   const el = document.createElement("div");
   el.className = "resto";
-  el.textContent = "🍔";
+  el.textContent = "🥩";
   new maplibregl.Marker({ element: el })
     .setLngLat([r.lon, r.lat])
-    .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(`<h3>Brut Butcher ${escapeHtml(r.name)}</h3><p>${escapeHtml(r.addr)}</p>`))
+    .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(
+      `<h3>Brut Butcher ${escapeHtml(r.name)}</h3><p>${escapeHtml(r.addr)}</p>`))
     .addTo(map);
 });
 
@@ -180,15 +183,18 @@ RESTAURANTS.forEach(r => {
 const monthSel = document.getElementById("month");
 const yearSel  = document.getElementById("year");
 const now = new Date();
+
 MONTHS.forEach((m, i) => {
   const o = document.createElement("option");
   o.value = i; o.textContent = m;
   if (i === now.getMonth()) o.selected = true;
   monthSel.appendChild(o);
 });
-[now.getFullYear(), now.getFullYear() + 1].forEach(y => {
+
+[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2].forEach(y => {
   const o = document.createElement("option");
   o.value = y; o.textContent = y;
+  if (y === now.getFullYear()) o.selected = true;
   yearSel.appendChild(o);
 });
 
@@ -234,15 +240,14 @@ async function fetchTicketmaster(r, start, end) {
 async function fetchOpenAgenda(r, start, end) {
   if (!OPENAGENDA_KEY) return [];
   const iso = d => d.toISOString().split("T")[0];
-  // On filtre côté serveur par date et par distance
-  const where = `timings >= "${iso(start)}" and timings <= "${iso(end)}"`;
+  const dLat = RADIUS_KM / 111;
+  const dLon = RADIUS_KM / (111 * Math.cos(r.lat * Math.PI / 180));
   const url = "https://api.openagenda.com/v2/events?" + new URLSearchParams({
     key: OPENAGENDA_KEY,
-    "relative[]": "current",
-    "geo[northEast][lat]": r.lat + RADIUS_KM / 111,
-    "geo[northEast][lng]": r.lon + RADIUS_KM / (111 * Math.cos(r.lat * Math.PI / 180)),
-    "geo[southWest][lat]": r.lat - RADIUS_KM / 111,
-    "geo[southWest][lng]": r.lon - RADIUS_KM / (111 * Math.cos(r.lat * Math.PI / 180)),
+    "geo[northEast][lat]": r.lat + dLat,
+    "geo[northEast][lng]": r.lon + dLon,
+    "geo[southWest][lat]": r.lat - dLat,
+    "geo[southWest][lng]": r.lon - dLon,
     "timings[gte]": iso(start),
     "timings[lte]": iso(end),
     size: 100
@@ -254,9 +259,7 @@ async function fetchOpenAgenda(r, start, end) {
     const lat = parseFloat(ev.location?.latitude), lon = parseFloat(ev.location?.longitude);
     if (isNaN(lat) || isNaN(lon)) return null;
     const title = ev.title?.fr || ev.title?.en || Object.values(ev.title || {})[0] || "Événement";
-    const cap = ev.attendanceMode || ev.location?.capacity
-      ? (parseInt(ev.location?.capacity) || estimateCap("", title))
-      : estimateCap("", title);
+    const cap = parseInt(ev.location?.capacity) || estimateCap("", title);
     return {
       name: title,
       venue: ev.location?.name || "",
@@ -355,7 +358,6 @@ async function search() {
   const errors = [];
 
   if (hasKey) {
-    // une requête par restaurant et par source, en parallèle
     const jobs = [];
     RESTAURANTS.forEach(r => {
       jobs.push(fetchTicketmaster(r, start, end).catch(e => { errors.push(e.message); return []; }));
@@ -376,7 +378,7 @@ async function search() {
     if (!seen.has(key)) { seen.add(key); unique.push(e); }
   });
 
-  // Garde seulement ceux à moins de 40 km d'un restaurant, tri : gros d'abord
+  // Garde seulement ceux à moins de 40 km d'un restaurant, gros d'abord
   const kept = [];
   unique.forEach(e => {
     let best = null, bestDist = Infinity;
